@@ -31,6 +31,9 @@ val SOURCES = listOf(
     // Newspapers and investigative outlets
     Source("nyt", "New York Times", "https://rss.nytimes.com/services/xml/rss/nyt/World.xml", "Papers", note = "Paywalled"),
     Source("wapo", "Washington Post", "https://feeds.washingtonpost.com/rss/world", "Papers", note = "Paywalled"),
+    // The Guardian and The Hindu refuse Hetzner's network but answer GitHub's and phones.
+    Source("guardian", "The Guardian", "https://www.theguardian.com/world/rss", "Papers"),
+    Source("hindu", "The Hindu", "https://www.thehindu.com/news/international/feeder/default.rss", "Papers"),
     Source("csm", "Christian Science Monitor", "https://rss.csmonitor.com/feeds/world", "Papers"),
     Source("propublica", "ProPublica", "https://feeds.propublica.org/propublica/main", "Papers"),
     Source("bellingcat", "Bellingcat", "https://www.bellingcat.com/feed/", "Papers"),
@@ -45,7 +48,4 @@ val SOURCES = listOf(
     Source("scroll", "Scroll.in", "https://feeds.feedburner.com/ScrollinArticles.rss", "Regional", onByDefault = false),
     Source("tagesschau", "Tagesschau", "https://www.tagesschau.de/index~rss2.xml", "Regional", onByDefault = false, note = "German"),
 
-    // Blocked the Hetzner server; they may load from a phone's own connection.
-    Source("guardian", "The Guardian", "https://www.theguardian.com/world/rss", "Experimental", note = "Blocked servers; may work from a phone"),
-    Source("hindu", "The Hindu", "https://www.thehindu.com/news/international/feeder/default.rss", "Experimental", note = "Blocked servers; may work from a phone"),
 )

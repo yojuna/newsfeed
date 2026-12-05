@@ -18,16 +18,14 @@ reporting, not aggregators that rewrite wire copy.
 |---|---|---|
 | Broadcasters | BBC, NPR, PBS NewsHour, DW, France 24, ABC Australia, CBC, Al Jazeera | RNZ, Euronews |
 | Agencies | Yonhap, ANSA | |
-| Papers | NYT, Washington Post (both paywalled), Christian Science Monitor, ProPublica, Bellingcat | The Conversation |
+| Papers | NYT, Washington Post (both paywalled), The Guardian, The Hindu, Christian Science Monitor, ProPublica, Bellingcat | The Conversation |
 | Primary | UN News | Federal Reserve |
 | Regional | | Indian Express, Scroll.in, Tagesschau |
-| Experimental | The Guardian, The Hindu | |
 
 Not included:
 - **AP, Reuters, AFP.** No free feeds; their feeds are paid products.
-- **The Guardian and The Hindu** blocked server requests, so they are marked
-  experimental. They may still load from a phone's own connection; the Sources
-  screen shows whether each feed loaded on the last refresh.
+- The Sources screen shows whether each feed loaded on the last refresh. (The
+  Guardian and The Hindu block some datacenter networks but load from phones.)
 - NHK, Kyodo and WHO feeds are dead or stale, and PIB's feed was unreliable.
 
 ## Why an app and not a PWA

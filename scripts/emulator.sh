@@ -30,7 +30,7 @@ shot feed
 adb shell input swipe 540 1600 540 700 400
 shot feed-scrolled
 adb shell input swipe 540 600 540 1800 100; sleep 1
-adb shell input tap 300 275
+adb shell input tap 300 336
 shot sources
 
 adb logcat -d -s Newsfeed:I | tee "$OUT/sources.txt"
