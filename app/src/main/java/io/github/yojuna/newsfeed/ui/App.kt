@@ -27,6 +27,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -38,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,7 +54,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.yojuna.newsfeed.FeedViewModel
 import io.github.yojuna.newsfeed.Item
-import io.github.yojuna.newsfeed.SOURCES
+import io.github.yojuna.newsfeed.REGION_ORDER
+import io.github.yojuna.newsfeed.Source
+import io.github.yojuna.newsfeed.SourceType
 import io.github.yojuna.newsfeed.UiState
 import io.github.yojuna.newsfeed.openArticle
 
@@ -68,8 +73,6 @@ private val Light = lightColorScheme(
     surfaceVariant = Color(0xFFF1ECE2),
 )
 private val Failed = Color(0xFFD0453B)
-
-private val names = SOURCES.associate { it.id to it.name }
 
 @Composable
 fun App(vm: FeedViewModel = viewModel()) {
@@ -89,26 +92,49 @@ fun App(vm: FeedViewModel = viewModel()) {
 @Composable
 private fun FeedScreen(state: UiState, onRefresh: () -> Unit, onSources: () -> Unit, onOpen: (String) -> Unit) {
     val context = LocalContext.current
-    var filter by rememberSaveable { mutableStateOf<String?>(null) }
-    val visible = state.snapshot.items.filter { it.sourceId in state.enabled }
-    val shown = if (filter == null) visible else visible.filter { it.sourceId == filter }
+    // Three filters, narrowing in turn: type (tabs), region, then a single source.
+    var type by rememberSaveable { mutableStateOf<SourceType?>(null) }
+    var region by rememberSaveable { mutableStateOf<String?>(null) }
+    var source by rememberSaveable { mutableStateOf<String?>(null) }
+    val byId = remember(state.sources) { state.sources.associateBy { it.id } }
+
+    val enabled = state.snapshot.items.filter { it.sourceId in state.enabled }
+    val ofType = enabled.filter { type == null || byId[it.sourceId]?.type == type }
+    val regions = ofType.mapNotNull { byId[it.sourceId]?.region }.distinct()
+        .sortedBy { REGION_ORDER.indexOf(it).let { i -> if (i < 0) Int.MAX_VALUE else i } }
+    val ofRegion = ofType.filter { region == null || byId[it.sourceId]?.region == region }
+    val present = state.sources.filter { s -> ofRegion.any { it.sourceId == s.id } }
+    val shown = ofRegion.filter { source == null || it.sourceId == source }
+
     val listState = rememberLazyListState()
-    // Jump back to the newest article after each refresh.
-    LaunchedEffect(state.snapshot.updatedAt, filter) { listState.scrollToItem(0) }
+    // Jump back to the newest article after each refresh or filter change.
+    LaunchedEffect(state.snapshot.updatedAt, type, region, source) { listState.scrollToItem(0) }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Newsfeed") },
-                actions = {
-                    IconButton(onClick = onRefresh, enabled = !state.refreshing) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+            Column {
+                TopAppBar(
+                    title = { Text("Newsfeed") },
+                    actions = {
+                        IconButton(onClick = onRefresh, enabled = !state.refreshing) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                        }
+                        IconButton(onClick = onSources) {
+                            Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Sources")
+                        }
+                    },
+                )
+                val tabs = listOf<SourceType?>(null) + SourceType.entries
+                PrimaryTabRow(selectedTabIndex = tabs.indexOf(type)) {
+                    tabs.forEach { t ->
+                        Tab(
+                            selected = type == t,
+                            onClick = { type = t; region = null; source = null },
+                            text = { Text(t?.label ?: "All") },
+                        )
                     }
-                    IconButton(onClick = onSources) {
-                        Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Sources")
-                    }
-                },
-            )
+                }
+            }
         },
     ) { padding ->
         PullToRefreshBox(
@@ -118,17 +144,23 @@ private fun FeedScreen(state: UiState, onRefresh: () -> Unit, onSources: () -> U
         ) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 item { StatusLine(state, onSources) }
-                item {
-                    val present = SOURCES.filter { s -> visible.any { it.sourceId == s.id } }
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        item { FilterChip(filter == null, { filter = null }, { Text("All") }) }
-                        items(present, key = { it.id }) { s ->
-                            FilterChip(filter == s.id, { filter = if (filter == s.id) null else s.id }, { Text(s.name) })
-                        }
+                if (regions.size > 1) {
+                    item {
+                        ChipRow(
+                            options = regions.map { it to it },
+                            selected = region,
+                            allLabel = "All regions",
+                            onSelect = { region = it; source = null },
+                        )
                     }
+                }
+                item {
+                    ChipRow(
+                        options = present.map { it.id to it.name },
+                        selected = source,
+                        allLabel = "All sources",
+                        onSelect = { source = it },
+                    )
                 }
                 if (shown.isEmpty() && !state.refreshing) {
                     item {
@@ -140,13 +172,32 @@ private fun FeedScreen(state: UiState, onRefresh: () -> Unit, onSources: () -> U
                     }
                 }
                 items(shown, key = { it.link }) { item ->
-                    ArticleRow(item, read = item.link in state.read) {
+                    ArticleRow(item, byId[item.sourceId], showType = type == null, read = item.link in state.read) {
                         onOpen(item.link)
                         openArticle(context, item.link)
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                 }
             }
+        }
+    }
+}
+
+/** A scrolling row of filter chips with an "all" chip first; tapping the selected chip clears it. */
+@Composable
+private fun ChipRow(
+    options: List<Pair<String, String>>,
+    selected: String?,
+    allLabel: String,
+    onSelect: (String?) -> Unit,
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item { FilterChip(selected == null, { onSelect(null) }, { Text(allLabel) }) }
+        items(options, key = { it.first }) { (key, label) ->
+            FilterChip(selected == key, { onSelect(if (selected == key) null else key) }, { Text(label) })
         }
     }
 }
@@ -173,7 +224,7 @@ private fun StatusLine(state: UiState, onSources: () -> Unit) {
 }
 
 @Composable
-private fun ArticleRow(item: Item, read: Boolean, onClick: () -> Unit) {
+private fun ArticleRow(item: Item, source: Source?, showType: Boolean, read: Boolean, onClick: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -183,12 +234,14 @@ private fun ArticleRow(item: Item, read: Boolean, onClick: () -> Unit) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                names[item.sourceId] ?: item.sourceId,
+                source?.name ?: item.sourceId,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
+            // On the All tab, mark what isn't news reporting.
+            val tag = source?.type?.takeIf { showType && it != SourceType.NEWS }?.label
             Text(
-                " · ${ago(item.time)}",
+                listOfNotNull(tag, ago(item.time)).joinToString(" · ", prefix = " · "),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -219,39 +272,52 @@ private fun SourcesScreen(state: UiState, onBack: () -> Unit, onToggle: (String,
         },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-            SOURCES.groupBy { it.group }.forEach { (group, sources) ->
-                item(key = "g-$group") {
+            val regionRank = { r: String -> REGION_ORDER.indexOf(r).let { if (it < 0) Int.MAX_VALUE else it } }
+            SourceType.entries.forEach { type ->
+                val ofType = state.sources.filter { it.type == type }
+                val onCount = ofType.count { it.id in state.enabled }
+                item(key = "t-$type") {
                     Text(
-                        group,
-                        style = MaterialTheme.typography.titleSmall,
+                        "${type.label} · $onCount of ${ofType.size} on",
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp),
+                        modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 4.dp),
                     )
                 }
-                items(sources, key = { it.id }) { s ->
-                    val on = s.id in state.enabled
-                    val status = state.snapshot.status[s.id]
-                    val failed = s.id in state.snapshot.failed
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggle(s.id, !on) }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(s.name, style = MaterialTheme.typography.bodyLarge)
-                            val detail = listOfNotNull(s.note, status?.takeIf { on }).joinToString(" · ")
-                            if (detail.isNotEmpty()) {
-                                Text(
-                                    detail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (failed && on) Failed else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                ofType.groupBy { it.region }.toSortedMap(compareBy(regionRank).thenBy { it }).forEach { (region, sources) ->
+                    item(key = "r-$type-$region") {
+                        Text(
+                            region,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 2.dp),
+                        )
+                    }
+                    items(sources, key = { it.id }) { s ->
+                        val on = s.id in state.enabled
+                        val status = state.snapshot.status[s.id]
+                        val failed = s.id in state.snapshot.failed
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggle(s.id, !on) }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(s.name, style = MaterialTheme.typography.bodyLarge)
+                                val detail = listOfNotNull(s.note, status?.takeIf { on }).joinToString(" · ")
+                                if (detail.isNotEmpty()) {
+                                    Text(
+                                        detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (failed && on) Failed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
+                            Spacer(Modifier.width(12.dp))
+                            Switch(checked = on, onCheckedChange = { onToggle(s.id, it) })
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Switch(checked = on, onCheckedChange = { onToggle(s.id, it) })
                     }
                 }
             }

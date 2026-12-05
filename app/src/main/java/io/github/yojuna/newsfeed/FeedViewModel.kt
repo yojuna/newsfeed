@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class UiState(
+    val sources: List<Source> = emptyList(),
     val snapshot: Snapshot = Snapshot(),
     val enabled: Set<String> = emptySet(),
     val read: Set<String> = emptySet(),
@@ -23,7 +24,10 @@ data class UiState(
 
 private const val LOG_TAG = "Newsfeed"
 private const val PER_SOURCE = 40
-private const val MAX_AGE_MS = 7L * 24 * 3600 * 1000
+private const val DAY_MS = 24L * 3600 * 1000
+
+// News goes stale in days; primary sources and think tanks publish less often.
+private fun maxAge(type: SourceType?) = if (type == SourceType.NEWS) 7 * DAY_MS else 45 * DAY_MS
 
 class FeedViewModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
@@ -32,8 +36,11 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            val snapshot = withContext(Dispatchers.IO) { store.load() }
-            _state.value = UiState(snapshot, store.enabled, store.read)
+            val (sources, snapshot, enabled) = withContext(Dispatchers.IO) {
+                val sources = loadSources(getApplication())
+                Triple(sources, store.load(), store.enabled(sources))
+            }
+            _state.value = UiState(sources, snapshot, enabled, store.read)
             // Only the very first launch refreshes on its own; after that it is pull-to-refresh.
             if (snapshot.updatedAt == 0L) refresh()
         }
@@ -44,7 +51,8 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(refreshing = true) }
         viewModelScope.launch {
             val old = _state.value.snapshot
-            val sources = SOURCES.filter { it.id in _state.value.enabled }
+            val sources = _state.value.sources.filter { it.id in _state.value.enabled }
+            val types = _state.value.sources.associate { it.id to it.type }
             val results = sources.map { src ->
                 async(Dispatchers.IO) { src to fetchFeed(src) { Xml.newPullParser() } }
             }.awaitAll()
@@ -60,7 +68,9 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                     is FetchResult.Ok -> {
                         status[src.id] = "${result.articles.size} articles"
                         items += result.articles.take(PER_SOURCE).map {
-                            Item(src.id, it.title, it.link, it.published ?: firstSeen[it.link] ?: now, it.published != null)
+                            // Event listings carry future dates; treat those like undated items.
+                            val published = it.published?.takeIf { t -> t <= now + 3600_000 }
+                            Item(src.id, it.title, it.link, published ?: firstSeen[it.link] ?: now, published != null)
                         }
                     }
                     is FetchResult.Failed -> {
@@ -73,7 +83,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                 Log.i(LOG_TAG, "${src.id}: ${status[src.id]}")
             }
             val merged = items
-                .filter { now - it.time < MAX_AGE_MS }
+                .filter { now - it.time < maxAge(types[it.sourceId]) }
                 .distinctBy { it.link }
                 .sortedByDescending { it.time }
             val snapshot = Snapshot(merged, status, failed, now)
@@ -97,7 +107,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setEnabled(id: String, on: Boolean) {
         val enabled = if (on) _state.value.enabled + id else _state.value.enabled - id
-        store.enabled = enabled
+        store.setEnabled(enabled)
         _state.update { it.copy(enabled = enabled) }
     }
 }

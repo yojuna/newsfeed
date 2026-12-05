@@ -55,12 +55,37 @@ class Store(context: Context) {
         tmp.renameTo(file)
     }
 
-    var enabled: Set<String>
-        get() = prefs.getStringSet("enabled", null)
-            ?: SOURCES.filter { it.onByDefault }.map { it.id }.toSet()
-        set(value) = prefs.edit().putStringSet("enabled", value).apply()
+    /**
+     * The sources switched on. Sources added to the list since the last launch start
+     * in their default state; the ones the person already toggled keep their choice.
+     */
+    fun enabled(sources: List<Source>): Set<String> {
+        val saved = prefs.getStringSet("enabled", null)
+        val known = prefs.getStringSet("known", null) ?: if (saved != null) {
+            // Installs from before "known" existed had every source in the original list.
+            ORIGINAL_IDS
+        } else {
+            emptySet()
+        }
+        val added = sources.filter { it.id !in known && it.onByDefault }.map { it.id }
+        val result = (saved.orEmpty() + added).filter { id -> sources.any { it.id == id } }.toSet()
+        prefs.edit()
+            .putStringSet("enabled", result)
+            .putStringSet("known", sources.map { it.id }.toSet())
+            .apply()
+        return result
+    }
+
+    fun setEnabled(value: Set<String>) = prefs.edit().putStringSet("enabled", value).apply()
 
     var read: Set<String>
         get() = prefs.getStringSet("read", emptySet())!!
         set(value) = prefs.edit().putStringSet("read", value).apply()
 }
+
+// The ids in v0.1.x, before sources.json, so upgrades don't re-enable what was switched off.
+private val ORIGINAL_IDS = setOf(
+    "bbc", "npr", "pbs", "dw", "france24", "abc", "cbc", "aljazeera", "rnz", "euronews", "yonhap", "ansa",
+    "nyt", "wapo", "csm", "propublica", "bellingcat", "conversation", "un", "fed", "indianexpress", "scroll",
+    "tagesschau", "guardian", "hindu",
+)

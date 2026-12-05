@@ -26,12 +26,18 @@ until adb logcat -d -s Newsfeed:I | grep -q "refresh done"; do
 done
 shot feed
 
-# Scroll a little, then open the Sources screen through the status line.
-adb shell input swipe 540 1600 540 700 400
-shot feed-scrolled
-adb shell input swipe 540 600 540 1800 100; sleep 1
-adb shell input tap 300 336
+# The type tabs sit under the app bar: All, News, Primary, Policy.
+adb shell input tap 675 339
+shot tab-primary
+adb shell input tap 945 339
+shot tab-policy
+adb shell input tap 135 339
+
+# Open the Sources screen through the status line, then scroll to the think tanks.
+adb shell input tap 300 462
 shot sources
+for _ in 1 2 3 4 5 6 7 8 9 10; do adb shell input swipe 540 1800 540 400 300; done
+shot sources-policy
 
 adb logcat -d -s Newsfeed:I | tee "$OUT/sources.txt"
 adb logcat -d >"$OUT/logcat.txt"

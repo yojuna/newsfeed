@@ -3,7 +3,8 @@
 items it had and how old its newest item is. Writes a Markdown table to stdout
 (and to $GITHUB_STEP_SUMMARY in CI). Never fails the build: feeds come and go.
 
-Usage: scripts/feedcheck.py [path/to/sources.json]
+Usage: scripts/feedcheck.py [--validate] [path/to/sources.json]
+  --validate  only check the file itself (unique ids, known types); exits 1 on errors
 """
 import concurrent.futures as cf
 import json
@@ -49,9 +50,30 @@ def check(src):
     return src, "ok", items, age
 
 
+def validate(sources):
+    errors, seen = [], set()
+    for s in sources:
+        for key in ("id", "name", "url", "type", "region"):
+            if not s.get(key):
+                errors.append(f"{s.get('id', s)}: missing {key}")
+        if s.get("type") not in ("news", "primary", "policy"):
+            errors.append(f"{s.get('id')}: unknown type {s.get('type')!r}")
+        if s.get("id") in seen:
+            errors.append(f"{s.get('id')}: duplicate id")
+        seen.add(s.get("id"))
+    return errors
+
+
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else "app/src/main/assets/sources.json"
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    path = args[0] if args else "app/src/main/assets/sources.json"
     sources = json.load(open(path))
+    errors = validate(sources)
+    for e in errors:
+        print(f"::error::{e}")
+    if "--validate" in sys.argv:
+        print(f"{len(sources)} sources, {len(errors)} errors")
+        sys.exit(1 if errors else 0)
     with cf.ThreadPoolExecutor(16) as ex:
         results = list(ex.map(check, sources))
     lines = ["| | Source | Type | Region | Items | Newest |", "|---|---|---|---|---|---|"]

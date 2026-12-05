@@ -1,51 +1,44 @@
 package io.github.yojuna.newsfeed
 
+import android.content.Context
+import org.json.JSONArray
+
+enum class SourceType(val label: String) {
+    NEWS("News"),
+    PRIMARY("Primary"),
+    POLICY("Policy"),
+}
+
 data class Source(
     val id: String,
     val name: String,
     val url: String,
-    val group: String,
-    val onByDefault: Boolean = true,
+    val type: SourceType,
+    /** Where the source is based, e.g. "India", or "World" for international bodies. */
+    val region: String,
+    val onByDefault: Boolean,
     val note: String? = null,
 )
 
-// Every feed here was checked on 2026-12-05: it answered, and its newest item was fresh.
-// AP, Reuters and AFP have no free feeds at all, so they are not listed.
-val SOURCES = listOf(
-    // Public broadcasters with their own correspondents
-    Source("bbc", "BBC News", "https://feeds.bbci.co.uk/news/world/rss.xml", "Broadcasters"),
-    Source("npr", "NPR", "https://feeds.npr.org/1001/rss.xml", "Broadcasters"),
-    Source("pbs", "PBS NewsHour", "https://www.pbs.org/newshour/feeds/rss/headlines", "Broadcasters"),
-    Source("dw", "DW", "https://rss.dw.com/rdf/rss-en-all", "Broadcasters"),
-    Source("france24", "France 24", "https://www.france24.com/en/rss", "Broadcasters"),
-    Source("abc", "ABC Australia", "https://www.abc.net.au/news/feed/51120/rss.xml", "Broadcasters"),
-    Source("cbc", "CBC", "https://www.cbc.ca/webfeed/rss/rss-topstories", "Broadcasters"),
-    Source("aljazeera", "Al Jazeera", "https://www.aljazeera.com/xml/rss/all.xml", "Broadcasters"),
-    Source("rnz", "RNZ", "https://www.rnz.co.nz/rss/world.xml", "Broadcasters", onByDefault = false),
-    Source("euronews", "Euronews", "https://www.euronews.com/rss", "Broadcasters", onByDefault = false),
+/** Regions in display order; any region not listed here sorts after these. */
+val REGION_ORDER = listOf("World", "India", "US", "Europe", "Asia-Pacific", "Middle East", "Americas")
 
-    // National news agencies
-    Source("yonhap", "Yonhap", "https://en.yna.co.kr/RSS/news.xml", "Agencies"),
-    Source("ansa", "ANSA", "https://www.ansa.it/english/news/english_nr_rss.xml", "Agencies"),
-
-    // Newspapers and investigative outlets
-    Source("nyt", "New York Times", "https://rss.nytimes.com/services/xml/rss/nyt/World.xml", "Papers", note = "Paywalled"),
-    Source("wapo", "Washington Post", "https://feeds.washingtonpost.com/rss/world", "Papers", note = "Paywalled"),
-    // The Guardian and The Hindu refuse Hetzner's network but answer GitHub's and phones.
-    Source("guardian", "The Guardian", "https://www.theguardian.com/world/rss", "Papers"),
-    Source("hindu", "The Hindu", "https://www.thehindu.com/news/international/feeder/default.rss", "Papers"),
-    Source("csm", "Christian Science Monitor", "https://rss.csmonitor.com/feeds/world", "Papers"),
-    Source("propublica", "ProPublica", "https://feeds.propublica.org/propublica/main", "Papers"),
-    Source("bellingcat", "Bellingcat", "https://www.bellingcat.com/feed/", "Papers"),
-    Source("conversation", "The Conversation", "https://theconversation.com/global/articles.atom", "Papers", onByDefault = false),
-
-    // Primary sources
-    Source("un", "UN News", "https://news.un.org/feed/subscribe/en/news/all/rss.xml", "Primary"),
-    Source("fed", "Federal Reserve", "https://www.federalreserve.gov/feeds/press_all.xml", "Primary", onByDefault = false),
-
-    // Regional
-    Source("indianexpress", "Indian Express", "https://indianexpress.com/section/world/feed/", "Regional", onByDefault = false),
-    Source("scroll", "Scroll.in", "https://feeds.feedburner.com/ScrollinArticles.rss", "Regional", onByDefault = false),
-    Source("tagesschau", "Tagesschau", "https://www.tagesschau.de/index~rss2.xml", "Regional", onByDefault = false, note = "German"),
-
-)
+/**
+ * The curated list lives in assets/sources.json, so adding a source is a one-line
+ * change that CI's feed check (scripts/feedcheck.py) verifies.
+ */
+fun loadSources(context: Context): List<Source> {
+    val a = JSONArray(context.assets.open("sources.json").bufferedReader().use { it.readText() })
+    return (0 until a.length()).map { i ->
+        val o = a.getJSONObject(i)
+        Source(
+            id = o.getString("id"),
+            name = o.getString("name"),
+            url = o.getString("url"),
+            type = SourceType.valueOf(o.getString("type").uppercase()),
+            region = o.getString("region"),
+            onByDefault = o.optBoolean("on", true),
+            note = o.optString("note").takeIf { it.isNotEmpty() },
+        )
+    }
+}
