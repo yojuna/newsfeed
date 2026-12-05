@@ -7,7 +7,11 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -42,7 +46,8 @@ fun fetchFeed(source: Source, newParser: () -> XmlPullParser): FetchResult {
     } catch (e: Exception) {
         return FetchResult.Failed(e.javaClass.simpleName)
     }
-    val articles = parseFeed(source.id, bytes, newParser())
+    val zone = source.timeZone?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneOffset.UTC
+    val articles = parseFeed(source.id, bytes, newParser(), zone)
     return if (articles.isEmpty()) FetchResult.Failed("no articles in response") else FetchResult.Ok(articles)
 }
 
@@ -73,7 +78,12 @@ private fun download(url: String, redirectsLeft: Int = 5): ByteArray {
  * Reads RSS 2.0, RSS 1.0 (RDF) and Atom. Keeps whatever items were read before a
  * malformed spot, since one bad entity should not lose a whole feed.
  */
-fun parseFeed(sourceId: String, bytes: ByteArray, parser: XmlPullParser): List<Article> {
+fun parseFeed(
+    sourceId: String,
+    bytes: ByteArray,
+    parser: XmlPullParser,
+    zone: ZoneId = ZoneOffset.UTC,
+): List<Article> {
     val out = mutableListOf<Article>()
     try {
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
@@ -121,7 +131,7 @@ fun parseFeed(sourceId: String, bytes: ByteArray, parser: XmlPullParser): List<A
                         val t = title?.let(::cleanText)
                         val l = link?.trim()
                         if (!t.isNullOrEmpty() && !l.isNullOrEmpty()) {
-                            out += Article(sourceId, t, l, date?.let(::parseDate))
+                            out += Article(sourceId, t, l, date?.let { parseDate(it, zone) })
                         }
                     }
                 }
@@ -189,16 +199,39 @@ private val RFC822 = listOf(
     "d MMM yyyy HH:mm zzz",
 ).map { DateTimeFormatter.ofPattern(it, Locale.ENGLISH) }
 
-/** Parses RFC 822 dates (RSS) and ISO 8601 dates (Atom, Dublin Core). */
-fun parseDate(raw: String): Long? {
-    val s = raw.trim()
+// Formats seen in the wild that carry no zone; read in the feed's own zone.
+private val LOCAL_DATE_TIMES = listOf(
+    "d MMM yyyy HH:mm:ss", // RBI
+    "yy-MM-dd HH:mm", // IAEA
+).map { DateTimeFormatter.ofPattern(it, Locale.ENGLISH) }
+private val LOCAL_DATES = listOf(
+    "MMMM d, yyyy", // Hoover
+    "d MMM, yyyy", // SEBI, after its offset is dropped
+).map { DateTimeFormatter.ofPattern(it, Locale.ENGLISH) }
+
+/**
+ * Parses RFC 822 dates (RSS), ISO 8601 dates (Atom, Dublin Core) and a few
+ * site-specific formats. [zone] applies when the date itself has no zone.
+ */
+fun parseDate(raw: String, zone: ZoneId = ZoneOffset.UTC): Long? {
+    val s = raw.trim().replace(Regex("\\s+"), " ")
     runCatching { return OffsetDateTime.parse(s).toInstant().toEpochMilli() }
     runCatching { return Instant.parse(s).toEpochMilli() }
     // Skip the weekday, which feeds sometimes get wrong, and spell out zones Java won't read.
-    var t = s.substringAfter(", ").trim()
+    var t = s.replace(Regex("^[A-Za-z]{3,9}, "), "")
     t = t.replace(Regex(" (Z|UT)$"), " +0000")
     for (f in RFC822) {
         runCatching { return ZonedDateTime.parse(t, f).toInstant().toEpochMilli() }
+    }
+    for (f in LOCAL_DATE_TIMES) {
+        runCatching { return LocalDateTime.parse(t, f).atZone(zone).toInstant().toEpochMilli() }
+    }
+    // A date with only an offset after it, e.g. "04 Dec, 2026 +0530".
+    val offset = Regex(" ([+-]\\d{4})$").find(t)?.groupValues?.get(1)
+    val dateZone = offset?.let { runCatching { ZoneOffset.of(it.substring(0, 3) + ":" + it.substring(3)) }.getOrNull() } ?: zone
+    val dateOnly = if (offset != null) t.removeSuffix(" $offset") else t
+    for (f in LOCAL_DATES) {
+        runCatching { return LocalDate.parse(dateOnly, f).atStartOfDay(dateZone).toInstant().toEpochMilli() }
     }
     return null
 }

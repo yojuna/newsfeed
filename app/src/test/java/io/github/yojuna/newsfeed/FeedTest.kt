@@ -101,4 +101,16 @@ class FeedTest {
         assertEquals(at("2026-12-05T10:00:00Z"), parseDate("Mon, 05 Dec 2026 10:00:00 +0000"))
         assertNull(parseDate("yesterday"))
     }
+
+    @Test fun parsesSiteSpecificDates() {
+        val ist = java.time.ZoneId.of("Asia/Kolkata")
+        // RBI: no zone, India time.
+        assertEquals(at("2026-12-04T13:50:00Z"), parseDate("Fri, 04 Dec 2026 19:20:00", ist))
+        // IAEA: two-digit year and a double space.
+        assertEquals(at("2026-12-05T07:57:00Z"), parseDate("26-12-05  07:57"))
+        // SEBI: date with an offset.
+        assertEquals(at("2026-12-03T18:30:00Z"), parseDate("04 Dec, 2026 +0530"))
+        // Hoover: date only.
+        assertEquals(at("2026-12-04T00:00:00Z"), parseDate("December 4, 2026"))
+    }
 }

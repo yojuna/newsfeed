@@ -18,6 +18,8 @@ data class Source(
     val region: String,
     val onByDefault: Boolean,
     val note: String? = null,
+    /** Zone for feeds whose dates carry none, e.g. "Asia/Kolkata". UTC when unset. */
+    val timeZone: String? = null,
 )
 
 /** Regions in display order; any region not listed here sorts after these. */
@@ -39,6 +41,7 @@ fun loadSources(context: Context): List<Source> {
             region = o.getString("region"),
             onByDefault = o.optBoolean("on", true),
             note = o.optString("note").takeIf { it.isNotEmpty() },
+            timeZone = o.optString("tz").takeIf { it.isNotEmpty() },
         )
     }
 }
